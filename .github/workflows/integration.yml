@@ -1,0 +1,20 @@
+name: Integration checks
+on:
+  push:
+    branches: [integration, ci/fork-checks]
+  pull_request:
+    branches: [integration]
+permissions:
+  contents: read
+jobs:
+  mac:
+    if: github.repository == 'ysake/VRMKit'
+    runs-on: macos-26
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: swift --version
+      - run: swift build -c release --target VRMRealityKit
+      - run: swift test --filter 'GLTFAssetTests|TextureReuseTests|TextureDimensionLimitTests'
