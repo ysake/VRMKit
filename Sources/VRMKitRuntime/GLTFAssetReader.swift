@@ -366,10 +366,10 @@ package struct GLTFAssetReader: Sendable {
             guard weights.sum() > 0 else { return positions[index] }
             let joints = influences.joints[index]
             let position = SIMD4(positions[index], 1)
-            let rested = jointMatrices[Int(joints.x)] * position * weights.x
-                + jointMatrices[Int(joints.y)] * position * weights.y
-                + jointMatrices[Int(joints.z)] * position * weights.z
-                + jointMatrices[Int(joints.w)] * position * weights.w
+            var rested: SIMD4<Float> = jointMatrices[Int(joints.x)] * position * weights.x
+            rested += jointMatrices[Int(joints.y)] * position * weights.y
+            rested += jointMatrices[Int(joints.z)] * position * weights.z
+            rested += jointMatrices[Int(joints.w)] * position * weights.w
             return SIMD3(rested.x, rested.y, rested.z)
         })
     }
