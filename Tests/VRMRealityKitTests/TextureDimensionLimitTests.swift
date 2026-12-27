@@ -1,5 +1,6 @@
 #if canImport(RealityKit)
 import CoreGraphics
+import ImageIO
 import Foundation
 import Testing
 import VRMKit
@@ -20,6 +21,29 @@ struct TextureDimensionLimitTests {
         context.setFillColor(red: 1, green: 0, blue: 0, alpha: 1)
         context.fill(CGRect(x: 0, y: 0, width: width, height: height))
         return try #require(context.makeImage())
+    }
+
+    @available(iOS 18.0, macOS 15.0, visionOS 2.0, *)
+    @Test func reducedColorImageRequiresOversizedOpaqueRGB() throws {
+        func encoded(_ alpha: CGImageAlphaInfo) throws -> Data {
+            let ctx = try #require(CGContext(data: nil, width: 128, height: 64, bitsPerComponent: 8,
+                                             bytesPerRow: 0, space: CGColorSpaceCreateDeviceRGB(),
+                                             bitmapInfo: alpha.rawValue))
+            ctx.setFillColor(red: 1, green: 0, blue: 0, alpha: 0.5)
+            ctx.fill(CGRect(x: 0, y: 0, width: 128, height: 64))
+            let data = NSMutableData()
+            let target = try #require(CGImageDestinationCreateWithData(data, "public.png" as CFString, 1, nil))
+            CGImageDestinationAddImage(target, try #require(ctx.makeImage()), nil)
+            try #require(CGImageDestinationFinalize(target))
+            return data as Data
+        }
+        let rgb = try encoded(.noneSkipLast)
+        let rgba = try encoded(.premultipliedLast)
+        let scaled = try #require(GLTFSceneBuilder.reducedColorImage(rgb, limit: 32))
+        #expect(scaled.width == 32 && scaled.height == 16)
+        #expect(GLTFSceneBuilder.reducedColorImage(rgb, limit: 128) == nil)
+        #expect(GLTFSceneBuilder.reducedColorImage(rgba, limit: 32) == nil)
+        #expect(GLTFSceneBuilder.reducedColorImage(Data(), limit: 32) == nil)
     }
 
     typealias Clamp = (width: Int, height: Int, limit: Int?, expectedWidth: Int, expectedHeight: Int)

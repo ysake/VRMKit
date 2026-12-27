@@ -1,5 +1,6 @@
 #if canImport(RealityKit)
 import CoreGraphics
+import ImageIO
 import Foundation
 import RealityKit
 import Metal
@@ -736,6 +737,33 @@ final class GLTFSceneBuilder {
         let imageIndex: Int
         var bakes: Set<GLTFImageBake> = []
         var splitsMetallicRoughness = false
+        var baseColorOnly = true
+    }
+
+    /// Ask ImageIO to reduce a single opaque RGB image before allocating its full raster.
+    /// Keep the original path if the source or the rounded dimensions differ.
+    nonisolated static func reducedColorImage(_ data: Data, limit: Int) -> CGImage? {
+        guard limit > 0, let source = CGImageSourceCreateWithData(data as CFData, nil),
+              CGImageSourceGetCount(source) == 1,
+              let type = CGImageSourceGetType(source) as String?,
+              type == "public.png" || type == "public.jpeg",
+              let properties = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any],
+              properties[kCGImagePropertyColorModel] as? String == "RGB",
+              properties[kCGImagePropertyHasAlpha] as? Bool != true,
+              properties[kCGImagePropertyDepth] as? Int == 8,
+              let width = properties[kCGImagePropertyPixelWidth] as? Int,
+              let height = properties[kCGImagePropertyPixelHeight] as? Int,
+              width > 0, height > 0, max(width, height) > limit else { return nil }
+        let options: [CFString: Any] = [
+            kCGImageSourceCreateThumbnailFromImageAlways: true,
+            kCGImageSourceThumbnailMaxPixelSize: limit,
+            kCGImageSourceShouldCacheImmediately: true
+        ]
+        let ratio = Double(limit) / Double(max(width, height))
+        guard let result = CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary),
+              result.width == max(1, Int((Double(width) * ratio).rounded())),
+              result.height == max(1, Int((Double(height) * ratio).rounded())) else { return nil }
+        return result
     }
 
     private struct PreparedTexture: @unchecked Sendable {
@@ -762,7 +790,13 @@ final class GLTFSceneBuilder {
         for materialIndex in try drawnMaterialIndices() {
             guard let material = gltf.materials[safe: materialIndex] else { continue }
             for texture in textureIndices(ofMaterialAt: materialIndex) {
-                _ = item(forTextureIndex: texture)
+                if let index = item(forTextureIndex: texture),
+                   texture != material.pbrMetallicRoughness?.baseColorTexture?.index ||
+                   texture == material.normalTexture?.index || texture == material.occlusionTexture?.index ||
+                   texture == material.pbrMetallicRoughness?.metallicRoughnessTexture?.index ||
+                   material.alphaMode == .MASK || material.alphaMode == .BLEND {
+                    work[index]?.baseColorOnly = false
+                }
             }
             if let normal = material.normalTexture, normal.scale != 1,
                let image = item(forTextureIndex: normal.index) {
@@ -792,8 +826,15 @@ final class GLTFSceneBuilder {
                     try Task.checkCancellation()
                     // Before the bakes and the metallic/roughness split read it, so every
                     // texture derived from this image shrinks with it.
-                    let image = try Self.clamped(document.image(at: item.imageIndex),
-                                                 to: maxTextureDimension)
+                    let thumbnail: CGImage?
+                    if item.baseColorOnly, item.bakes.isEmpty, !item.splitsMetallicRoughness,
+                       let limit = maxTextureDimension, limit > 0 {
+                        thumbnail = try Self.reducedColorImage(document.imageData(at: item.imageIndex), limit: limit)
+                    } else {
+                        thumbnail = nil
+                    }
+                    let image = try thumbnail ?? Self.clamped(document.image(at: item.imageIndex),
+                                                              to: maxTextureDimension)
                     return PreparedTexture(
                         imageIndex: item.imageIndex,
                         image: image,
