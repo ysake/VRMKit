@@ -760,7 +760,10 @@ final class GLTFSceneBuilder {
             return source
         }
         for materialIndex in try drawnMaterialIndices() {
-            guard let material = gltf.materials[safe: materialIndex] else { continue }
+            // A resolved material already owns its textures. Other materials may still
+            // need the same image with a different semantic or bake.
+            guard let material = gltf.materials[safe: materialIndex],
+                  resources.materials[materialIndex] == nil else { continue }
             for texture in textureIndices(ofMaterialAt: materialIndex) {
                 _ = item(forTextureIndex: texture)
             }
@@ -832,7 +835,10 @@ final class GLTFSceneBuilder {
             keys.insert(.init(imageIndex: imageIndex, semantic: semantic))
         }
         for materialIndex in try drawnMaterialIndices() {
-            guard let material = gltf.materials[safe: materialIndex] else { continue }
+            // A resolved material already owns its textures. Other materials may still
+            // need the same image with a different semantic or bake.
+            guard let material = gltf.materials[safe: materialIndex],
+                  resources.materials[materialIndex] == nil else { continue }
             if let mtoon = try? mtoonDescriptor(withMaterialIndex: materialIndex) {
                 for slot in MToonTextureSlot.allCases {
                     if let texture = mtoon.texture(for: slot) { request(texture.index, slot.semantic) }

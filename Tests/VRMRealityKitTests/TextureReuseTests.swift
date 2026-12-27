@@ -10,6 +10,29 @@ import VRMTestSupport
 @Suite
 @MainActor
 struct TextureReuseTests {
+    @Test
+    func repeatedLoadsSkipOnlyResolvedMaterials() async throws {
+        guard #available(iOS 18.0, macOS 15.0, visionOS 2.0, *) else { return }
+        let loader = try VRMEntityLoader(withData: try seedSan(), maxTextureDimension: 64)
+        let first = try await loader.loadEntity()
+        let cache = loader.resources.textureCache
+        try #require(!cache.isEmpty)
+        let repeated = loader.builder()
+        try await repeated.prepareTextures()
+        #expect(repeated.prepared.images.isEmpty)
+        let second = try await loader.loadEntity()
+        #expect(first !== second)
+        #expect(first.instance !== second.instance)
+        for (key, texture) in cache {
+            #expect(loader.resources.textureCache[key] === texture)
+        }
+
+        let fresh = try VRMEntityLoader(withData: try seedSan(), maxTextureDimension: 64)
+        let builder = fresh.builder()
+        try await builder.prepareTextures()
+        #expect(!builder.prepared.images.isEmpty)
+    }
+
     /// Seed-san with its hair cut out, so a load reads its alpha too, further changed by `modify`.
     private func seedSan(_ modify: (inout [String: JSONValue]) -> Void = { _ in }) throws -> Data {
         try TestSupport.modifiedSeedSanMaterial(name: "cut out hair") { $0["alphaMode"] = .string("MASK") }
