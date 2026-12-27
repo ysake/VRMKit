@@ -61,8 +61,9 @@ struct GLTFAssetTests {
 
         #expect(!unprepared.meshes.contains { $0.cutsHead })
         #expect(!unprepared.meshes.contains { $0.geometry.slots.contains { $0.firstPersonIndexRange != nil } })
-        #expect(unprepared.meshes.map(\.geometry.indices.count).reduce(0, +)
-            < prepared.meshes.map(\.geometry.indices.count).reduce(0, +))
+        let unpreparedCount = unprepared.meshes.map(\.geometry.indices.count).reduce(0, +)
+        let preparedCount = prepared.meshes.map(\.geometry.indices.count).reduce(0, +)
+        #expect(unpreparedCount < preparedCount)
         for (node, index) in unprepared.meshIndicesByNode {
             let preparedMesh = try #require(prepared.mesh(drawnByNode: node))
             #expect(thirdPersonTriangles(of: unprepared.meshes[index]) == thirdPersonTriangles(of: preparedMesh))
