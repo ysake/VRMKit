@@ -824,7 +824,15 @@ final class GLTFSceneBuilder {
         let document = self.document
         let maxTextureDimension = resources.maxTextureDimension
         let decoded = try await withThrowingTaskGroup(of: PreparedTexture.self) { group in
-            for item in work.values {
+            // Each decoder can temporarily hold the full source raster, even when
+            // the upload is capped. Drain a slot before launching a third decode.
+            var results: [PreparedTexture] = []
+            results.reserveCapacity(work.count)
+            for (index, item) in work.values.enumerated() {
+                if index >= 2, let finished = try await group.next() {
+                    results.append(finished)
+                }
+                try Task.checkCancellation()
                 group.addTask {
                     try Task.checkCancellation()
                     // Before the bakes and the metallic/roughness split read it, so every
@@ -848,8 +856,6 @@ final class GLTFSceneBuilder {
                     )
                 }
             }
-            var results: [PreparedTexture] = []
-            results.reserveCapacity(work.count)
             for try await result in group {
                 results.append(result)
             }
