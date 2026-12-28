@@ -872,14 +872,25 @@ final class GLTFSceneBuilder {
         }
     }
 
+    // MaterialX can select lower mip levels despite the supplied sampler.
+    // Keep an authored non-mipmapped image distinct when sharing resources.
+    private func textureKey(_ index: Int, _ semantic: TextureResource.Semantic) throws -> GLTFResourceCache.ImageTextureKey {
+        var key = GLTFResourceCache.ImageTextureKey(imageIndex: try gltf.imageIndex(ofTextureAt: index),
+                                                   semantic: semantic)
+        if resources.shaders.first is GraphMToonShader,
+           let filter = try gltfSampler(withTextureIndex: index)?.minFilter {
+            key.baseLevelOnly = filter == .LINEAR || filter == .NEAREST
+        }
+        return key
+    }
+
     /// The textures the drawn materials read, by image and semantic, as far as the
     /// document tells ahead of shading. A material asking for one not listed here makes
     /// it on the actor; the answer is only wrong by speed.
     private func requestedTextureKeys() throws -> Set<GLTFResourceCache.ImageTextureKey> {
         var keys: Set<GLTFResourceCache.ImageTextureKey> = []
         func request(_ textureIndex: Int, _ semantic: TextureResource.Semantic) {
-            guard let imageIndex = try? gltf.imageIndex(ofTextureAt: textureIndex) else { return }
-            keys.insert(.init(imageIndex: imageIndex, semantic: semantic))
+            if let key = try? textureKey(textureIndex, semantic) { keys.insert(key) }
         }
         for materialIndex in try drawnMaterialIndices() {
             // A resolved material already owns its textures. Other materials may still
@@ -888,7 +899,10 @@ final class GLTFSceneBuilder {
                   resources.materials[materialIndex] == nil else { continue }
             if let mtoon = try? mtoonDescriptor(withMaterialIndex: materialIndex) {
                 for slot in MToonTextureSlot.allCases {
-                    if let texture = mtoon.texture(for: slot) { request(texture.index, slot.semantic) }
+                    if let texture = mtoon.texture(for: slot) {
+                        let rawNormal = slot == .normal && resources.shaders.first is GraphMToonShader
+                        request(texture.index, rawNormal ? .raw : slot.semantic)
+                    }
                 }
                 continue
             }
@@ -930,7 +944,7 @@ final class GLTFSceneBuilder {
                     try Task.checkCancellation()
                     let texture = try await TextureResource(image: upload.image,
                                                             withName: nil,
-                                                            options: .init(semantic: upload.key.semantic))
+                                                            options: .init(semantic: upload.key.semantic, mipmapsMode: upload.key.baseLevelOnly ? .none : .allocateAndGenerateAll))
                     return UploadedTexture(key: upload.key, texture: texture)
                 }
             }
@@ -947,22 +961,21 @@ final class GLTFSceneBuilder {
     }
 
     func texture(withTextureIndex index: Int, semantic: TextureResource.Semantic = .color) throws -> TextureResource {
-        let key = GLTFResourceCache.ImageTextureKey(imageIndex: try gltf.imageIndex(ofTextureAt: index),
-                                                    semantic: semantic)
+        let key = try textureKey(index, semantic)
         if let cache = resources.textureCache[key] { return cache }
         let cgImage = try image(withImageIndex: key.imageIndex)
-        let texture = try makeTextureResource(cgImage, semantic: semantic)
+        let texture = try makeTextureResource(cgImage, semantic: semantic, baseLevelOnly: key.baseLevelOnly)
         resources.textureCache[key] = texture
         return texture
     }
 
-    private func makeTextureResource(_ image: CGImage, semantic: TextureResource.Semantic) throws -> TextureResource {
+    private func makeTextureResource(_ image: CGImage, semantic: TextureResource.Semantic, baseLevelOnly: Bool = false) throws -> TextureResource {
         let started = ContinuousClock.now
         defer {
             timings.textureResources += ContinuousClock.now - started
             timings.textureResourceCount += 1
         }
-        return try TextureResource(image: uploadedImage(image, semantic: semantic), options: .init(semantic: semantic))
+        return try TextureResource(image: uploadedImage(image, semantic: semantic), options: .init(semantic: semantic, mipmapsMode: baseLevelOnly ? .none : .allocateAndGenerateAll))
     }
 
     /// The image RealityKit reads `semantic` from: a color image tagged for the output color space.

@@ -121,6 +121,7 @@ final class GLTFResourceCache {
     /// One glTF image decoded for one semantic: RealityKit bakes the semantic into the
     /// resource, so an image read as color and as a normal map is two.
     struct ImageTextureKey: Hashable {
+        var baseLevelOnly = false
         let imageIndex: Int
         let semantic: TextureResource.Semantic
     }
@@ -145,7 +146,7 @@ final class GLTFResourceCache {
         let sources = await Self.sameImages(in: document, as: other.texturedImages, of: other.document)
         for (image, source) in sources {
             for (key, texture) in other.textureCache where key.imageIndex == source {
-                textureCache[.init(imageIndex: image, semantic: key.semantic)] = texture
+                textureCache[.init(baseLevelOnly: key.baseLevelOnly, imageIndex: image, semantic: key.semantic)] = texture
             }
             for (key, texture) in other.bakedTextureCache where key.imageIndex == source {
                 bakedTextureCache[.init(imageIndex: image, bake: key.bake)] = texture
