@@ -29,3 +29,14 @@ actor.setMToonLighting(direction: [-0.8, 0.5, 0.3], color: .one, ambient: .zero)
 Share a shader instance across loaders. Opt in explicitly. If template creation fails use the existing loader with its default shader list. No graph is selected automatically. Match the Metal linear ramp, light and ambient contribution, UV transform and animation, emission, rim, MatCap and alpha. Optional normal-map graphs fall back to geometric normals if unavailable. Non-mipmapped minification keeps base level only when the graph is first in the shader chain.
 
 The inverted hull is for opaque materials. World width is bounded by the mesh budget. Use screenHeightInMeters only for a fixed subject plane. For a moving camera the default skips screen-relative outlines. Animated UVs on the width mask, exact sampler wrap/filter parity, per-device tone curves, required-extension support, transparent sorting/depth and stereo need further evaluation. Keep device comparison and profiling open. Shader graph vertex output terminology is described in the [material translation notes](https://github.com/studiomeije/usd-stage-blender/blob/main/docs/MATERIAL_TRANSLATION.md).
+
+## Deferred roadmap
+
+Planning only. First record real-device evidence in #6 and #18 and resolve blocking findings. Simulator results alone do not start this work.
+
+1. **Independent evaluation project (#20).** Reproduce synthetic cases via a standalone CLI. Start with MToon and distinguish specification checks, comparisons between renderers and hardware measurements. Expand to loading, humanoid pose, expressions, springs and constraints. Keep engine adapters separate and report versions, tolerances, failures and skips.
+2. **Optional automation (#21).** A separately maintained Codex Skill can prepare adapters, run the CLI, explain differences and repeat tests after approved changes. The CLI owns deterministic verdicts and must work independently.
+3. **Focused contributions (#22).** After device review and owner confirmation, propose isolated changes with their own tests and public-safe evidence. Keep the integration branch available during review.
+4. **Future portability.** Evaluate broader rendering parity tooling after testing another migration. Match input, camera, coordinate system, lighting, color and time. Keep the reference engine out of the deployed application.
+
+No new package, repository, Skill or upstream submission is part of this planning change.
