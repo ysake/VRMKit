@@ -1,3 +1,31 @@
 # Local shading evaluation
 
 Track the experiment in #7. First capture the existing Metal path and an independent UniVRM reference (#17). Separate foreground shading from coverage and camera differences. Exercise a parameterized graph as an explicit alternative (#18). Keep defaults intact. Run on a local Mac. Require headset stereo and sustained resource checks (#6) before considering upstream changes. Do not commit models, captured images or local paths.
+
+## Reproduce on macOS
+
+Use a Metal-capable local Mac. The capture test is opt-in. Set VRMKIT_MODEL to the absolute path of an optional trusted local VRM. Keep licensed files and output outside version control.
+
+```sh
+mkdir -p .build/frames
+VRMKIT_CAPTURE="$PWD/.build/frames" swift test --filter LocalShading
+swift test --filter 'VRMRealityKitTests|GLTFAssetTests'
+python3 scripts/compare-frames.py .build/frames/{metal,graph}-toon.png
+```
+
+The comparator needs NumPy and Pillow. Use sRGB images with dimensions divisible by 8. It reports absolute channel error (0–255), silhouette intersection over union and luminance SSIM on non-overlapping 8×8 blocks weighted by foreground. Black is the background. These measures cannot establish binocular comfort or frame time.
+
+The reference is a sphere of radius 0.64, vertical FOV 34°, distance 3, 640×640, black background, no tone mapping or AA. Use UniVRM URP MToon10 with white directional light toward (−0.8, 0.5, −0.3) in Unity, black ambient, base sRGB (0.9, 0.55, 0.2), shade sRGB (0.35, 0.22, 0.15), shift 0, toony 0.9. The opposite camera Z convention reverses the light's Z in RealityKit. Mesh tessellation affects coverage. On the local Mac, Metal vs graph foreground MAE was 0.004. Unity vs Metal was 1.718 and Unity vs graph 1.716. These are observations for this fixture only.
+
+## Integration
+
+```swift
+let shader = try await GraphMToonShader()
+let loader = VRMEntityLoader(vrm: vrm, shaders: [shader])
+let actor = try await loader.loadEntity()
+actor.setMToonLighting(direction: [-0.8, 0.5, 0.3], color: .one, ambient: .zero)
+```
+
+Share a shader instance across loaders. Opt in explicitly. If template creation fails use the existing loader with its default shader list. No graph is selected automatically. Match the Metal linear ramp, light and ambient contribution, UV transform and animation, emission, rim, MatCap and alpha. Optional normal-map graphs fall back to geometric normals if unavailable. Non-mipmapped minification keeps base level only when the graph is first in the shader chain.
+
+The inverted hull is for opaque materials. World width is bounded by the mesh budget. Use screenHeightInMeters only for a fixed subject plane. For a moving camera the default skips screen-relative outlines. Animated UVs on the width mask, exact sampler wrap/filter parity, per-device tone curves, required-extension support, transparent sorting/depth and stereo need further evaluation. Keep device comparison and profiling open. Shader graph vertex output terminology is described in the [material translation notes](https://github.com/studiomeije/usd-stage-blender/blob/main/docs/MATERIAL_TRANSLATION.md).

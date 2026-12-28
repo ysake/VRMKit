@@ -59,6 +59,69 @@ struct MToonTextureSlotRenderingTests {
         #expect(above.x > 0.05, "drawn \(above)")
     }
 
+    @Test
+    func graphTextureSlotsAndMask() async throws {
+        guard #available(iOS 18.0, macOS 15.0, visionOS 2.0, *), OffscreenRenderer.isAvailable else {return}
+        let shader = try await GraphMToonShader()
+        let hidden = try await render(matcap:false,rimMultiply:nil,mask:(0.3,0.5),shader:shader)
+        let shown = try await render(matcap:false,rimMultiply:nil,mask:(0.7,0.5),shader:shader)
+        let masked = try await render(matcap:true,rimMultiply:.zero,shader:shader)
+        let unmasked = try await render(matcap:true,rimMultiply:.init(repeating:255),shader:shader)
+        let opaque = try await render(matcap:false,rimMultiply:nil,shader:shader)
+        #expect(hidden.max() == 0)
+        #expect(opaque.x > 0.04)
+        #expect(simd_distance(shown,opaque) < 0.005)
+        #expect(simd_distance(unmasked,masked) > 0.1)
+    }
+
+    @Test
+    func graphLightAndSurfaceFeatures() async throws {
+        guard #available(iOS 18.0, macOS 15.0, visionOS 2.0, *), OffscreenRenderer.isAvailable else {return}
+        let shader = try await GraphMToonShader()
+        func pixel(_ feature:String) async throws -> SIMD3<Float> {
+            let data = try Self.quadGLTF(matcap:false,rimMultiply:nil,feature:feature)
+            let loader = try GLTFEntityLoader(withData:data,shaders:[shader],outputColorSpace:.sRGB,compensatesToneMapping:false)
+            let actual = try loader.shadedMaterial(withMaterialIndex:0)
+            let graph = try #require(actual.material as? ShaderGraphMaterial)
+            if feature == "normal" { #expect(graph.parameterNames.contains("Normal")) }
+            let model = try await loader.loadEntity()
+            model.setMToonLightDirection([0,0,1])
+            return try OffscreenRenderer.render(model,size:16)[8][8]
+        }
+        let plain = try await pixel("")
+        let emission = try await pixel("emit")
+        let rim = try await pixel("rim")
+        let normal = try await pixel("normal")
+        let blend = try await pixel("blend")
+        #expect(emission.y > plain.y+40)
+        #expect(rim.z > plain.z+40)
+        #expect(abs(normal.x-plain.x)>1)
+        #expect(blend.x < plain.x && blend.x > 0)
+    }
+
+    @Test
+    func graphClockAndMaterialState() async throws {
+        guard #available(iOS 18.0, macOS 15.0, visionOS 2.0, *), OffscreenRenderer.isAvailable else {return}
+        let shader = try await GraphMToonShader()
+        let data = try Self.quadGLTF(matcap:false,rimMultiply:nil,feature:"scroll")
+        let loader = try GLTFEntityLoader(withData:data,shaders:[shader],compensatesToneMapping:false)
+        let original = try loader.shadedMaterial(withMaterialIndex:0)
+        let material = try #require(original.material as? ShaderGraphMaterial)
+        #expect(material.getParameter(name:"Spin") == .float(0.5))
+        #expect(material.getParameter(name:"Scroll") == .simd2Float([1,0]))
+        let state = try #require(original.makeAnimatableState?() as? MToonAnimatableMaterialState)
+        #expect(state.setColor([0.5,0.3,0.2,1],for:.shadeColor))
+        #expect(state.setTextureTransform(scale:[1,2],offset:[0.3,0.4],rotation:0))
+        #expect(state.prepareFlush())
+        let updated = try #require(state.apply(to:material) as? ShaderGraphMaterial)
+        #expect(updated.getParameter(name:"ShadeFactor") == .simd3Float([0.5,0.3,0.2]))
+        #expect(updated.getParameter(name:"Scale") == .simd2Float([1,2]))
+        #expect(updated.getParameter(name:"Offset") == .simd2Float([0.3,0.4]))
+        #expect(material.getParameter(name:"ShadeFactor") != updated.getParameter(name:"ShadeFactor"))
+        _ = try await loader.loadEntity()
+        #expect(loader.resources.textureCache.keys.contains { $0.baseLevelOnly })
+    }
+
     /// Separate images for the three single-channel maps share one texture, each
     /// in the channel the map is read from, drawn at the largest image's size.
     @Test
@@ -144,7 +207,7 @@ struct MToonTextureSlotRenderingTests {
     @available(iOS 18.0, macOS 15.0, visionOS 2.0, *)
     private func render(matcap: Bool, rimMultiply: SIMD3<UInt8>?,
                         mask: (alpha: Float, cutoff: Float)? = nil,
-                        shader: MToonShader = MToonShader()) async throws -> SIMD3<Float> {
+                        shader: any GLTFMaterialShader = MToonShader()) async throws -> SIMD3<Float> {
         let data = try Self.quadGLTF(matcap: matcap, rimMultiply: rimMultiply, mask: mask)
         let entity = try await GLTFEntityLoader(withData: data, shaders: [shader]).loadEntity()
         let image = try OffscreenRenderer.render(entity, size: Self.renderSize)
@@ -156,7 +219,7 @@ struct MToonTextureSlotRenderingTests {
     /// `mask` when it is given.
     @available(iOS 18.0, macOS 15.0, visionOS 2.0, *)
     private static func quadGLTF(matcap: Bool, rimMultiply: SIMD3<UInt8>?,
-                                 mask: (alpha: Float, cutoff: Float)? = nil) throws -> Data {
+                                 mask: (alpha: Float, cutoff: Float)? = nil, feature:String = "") throws -> Data {
         var buffer = Data(littleEndianFloats: [-1, -1, 0, 1, -1, 0, 1, 1, 0, -1, 1, 0,
                                                0, 0, 1, 0, 1, 1, 0, 1,
                                                0, 0, 1, 0, 0, 1, 0, 0, 1, 0, 0, 1])
@@ -171,6 +234,14 @@ struct MToonTextureSlotRenderingTests {
             "specVersion": "1.0",
             "shadeColorFactor": [0.25, 0, 0],
         ]
+        if feature == "scroll" {
+            mtoon["uvAnimationScrollXSpeedFactor"]=1
+            mtoon["uvAnimationRotationSpeedFactor"]=0.5
+        }
+        if feature == "rim" {
+            mtoon["parametricRimColorFactor"]=[0,0,1]
+            mtoon["parametricRimLiftFactor"]=1
+        }
         if matcap {
             mtoon["matcapTexture"] = ["index": 1]
             mtoon["matcapFactor"] = [1, 1, 1]
@@ -182,13 +253,19 @@ struct MToonTextureSlotRenderingTests {
             "pbrMetallicRoughness": ["baseColorTexture": ["index": 0]],
             "extensions": ["VRMC_materials_mtoon": .object(mtoon)],
         ]
+        if feature == "emit" { material["emissiveFactor"]=[0,0.5,0] }
+        if feature == "normal" { material["normalTexture"]=["index":2] }
+        if feature == "blend" {
+            material["alphaMode"]="BLEND"
+            material["pbrMetallicRoughness"]=["baseColorTexture":["index":0],"baseColorFactor":[1,1,1,0.4]]
+        }
         if let mask {
             material["pbrMetallicRoughness"] = ["baseColorTexture": ["index": 0],
                                                 "baseColorFactor": [1, 1, 1, .double(Double(mask.alpha))]]
             material["alphaMode"] = "MASK"
             material["alphaCutoff"] = .double(Double(mask.cutoff))
         }
-        let json: JSONObject = [
+        var json: JSONObject = [
             "asset": ["version": "2.0"],
             "scene": 0,
             "scenes": [["nodes": [0]]],
@@ -202,7 +279,7 @@ struct MToonTextureSlotRenderingTests {
             "extensionsUsed": ["VRMC_materials_mtoon"],
             "textures": [["source": 0], ["source": 1], ["source": 2]],
             "images": [try image(SIMD3(64, 0, 0)), try image(SIMD3(255, 255, 255)),
-                       try image(rimMultiply ?? SIMD3(255, 255, 255))],
+                       try image(feature == "normal" ? SIMD3(255,128,128) : rimMultiply ?? SIMD3(255, 255, 255))],
             "buffers": [[
                 "uri": .string("data:application/octet-stream;base64,\(buffer.base64EncodedString())"),
                 "byteLength": .int(buffer.count),
@@ -221,6 +298,10 @@ struct MToonTextureSlotRenderingTests {
                 ["bufferView": 3, "componentType": 5123, "count": 6, "type": "SCALAR"],
             ],
         ]
+        if feature == "scroll" {
+            json["samplers"]=[["minFilter":9729]]
+            json["textures"]=[["source":0,"sampler":0],["source":1],["source":2]]
+        }
         return try JSONValue.object(json).serialized()
     }
 }

@@ -399,7 +399,10 @@ public final class MToonAnimatableMaterialState: VRMAnimatableMaterialState {
     private var flushedRows: [SIMD4<Float>]?
     private var isParameterTextureInstalled = false
 
-    init(parameters: MToonMaterialParameters) {
+    private let graph: Bool
+
+    init(parameters: MToonMaterialParameters, graph: Bool = false) {
+        self.graph = graph
         self.parameters = parameters
     }
 
@@ -471,10 +474,11 @@ public final class MToonAnimatableMaterialState: VRMAnimatableMaterialState {
 
     /// The first flush of the copy builds a texture of its own.
     public func detached() -> (any VRMAnimatableMaterialState)? {
-        MToonAnimatableMaterialState(parameters: parameters)
+        MToonAnimatableMaterialState(parameters: parameters, graph: graph)
     }
 
     public func prepareFlush() -> Bool {
+        if graph { return true }
         let rows = parameters.packedRows
         // A setter claims its value whether or not it moved, as an expression writing the same
         // color every frame does, so only rows that differ reach the GPU.
@@ -500,6 +504,17 @@ public final class MToonAnimatableMaterialState: VRMAnimatableMaterialState {
     }
 
     public func apply(to material: any Material) -> any Material {
+        if graph {
+            guard var copy = material as? ShaderGraphMaterial,
+                  copy.parameterNames.contains("BaseFactor") || copy.parameterNames.contains("Outline") else { return material }
+            do {
+                try GraphMToonShader.write(parameters, to: &copy)
+                return copy
+            } catch {
+                MToonShader.logger.error("Failed to update graph parameters: \(error.localizedDescription, privacy: .public)")
+                return material
+            }
+        }
 #if os(visionOS)
         return material
 #else
